@@ -1,0 +1,773 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <title>業務績效行事曆</title>
+
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="業務績效行事曆" />
+  <link rel="manifest" href="manifest.json" />
+
+  <link rel="apple-touch-icon" sizes="192x192" href="icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="512x512" href="icons/icon-512.png" />
+  <link rel="shortcut icon" href="icons/icon-192.png" />
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            primary: "#38bdf8",      // cyan-400
+            primarySoft: "#0f172a",  // slate-900
+            card: "#020617",         // slate-950
+          },
+        },
+      },
+      darkMode: "class",
+    };
+  </script>
+
+  <script type="module">
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
+    import { getFirestore, collection, addDoc, query, where, onSnapshot, deleteDoc, doc, serverTimestamp, orderBy, limit, getDocs, updateDoc, getDoc } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js';
+    import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, setPersistence, browserLocalPersistence, updateProfile } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js';
+
+    window.firebaseModules = {
+      initializeApp, getFirestore, collection, addDoc, query, where, onSnapshot, deleteDoc, doc, serverTimestamp, orderBy, limit, getDocs, updateDoc, getDoc, getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, setPersistence, browserLocalPersistence, updateProfile
+    };
+  </script>
+
+  <style>
+    body {
+      -webkit-tap-highlight-color: transparent;
+      background: radial-gradient(circle at top, #1e293b 0, #020617 45%, #000 100%);
+      overscroll-behavior-y: none; 
+    }
+    .safe-area {
+      padding-top: env(safe-area-inset-top);
+      padding-right: env(safe-area-inset-right);
+      padding-bottom: env(safe-area-inset-bottom);
+      padding-left: env(safe-area-inset-left);
+    }
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background-color: #1f2937; border-radius: 9999px; }
+    .modal-backdrop { backdrop-filter: blur(10px); background: rgba(15, 23, 42, 0.7); }
+    .fab-bounce { animation: bounce 2s infinite; }
+    @keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+    .loader { border: 4px solid rgba(255, 255, 255, 0.1); border-left-color: #38bdf8; border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite; }
+    @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    @media screen and (max-width: 768px) { input, select, textarea { font-size: 16px !important; } }
+  </style>
+</head>
+
+<body class="safe-area dark bg-primarySoft text-slate-100 min-h-screen antialiased">
+  <div class="max-w-md mx-auto min-h-screen flex flex-col px-4 pb-4 pt-3 relative">
+    
+    <div id="app-loading" class="fixed inset-0 z-50 flex flex-col items-center justify-center bg-slate-950">
+        <div class="loader mb-4"></div>
+        <p class="text-xs text-slate-400 animate-pulse">系統載入中...</p>
+    </div>
+
+    <header class="flex items-center justify-between mb-4">
+      <div>
+        <h1 class="text-xl font-semibold tracking-tight">業務績效行事曆</h1>
+        <p class="text-xs text-slate-400 mt-1">追蹤每天行程，堆疊你的成交動能</p>
+      </div>
+      <div id="auth-ui" class="flex items-center gap-2">
+        <div id="user-info" class="hidden flex items-center gap-2">
+          <span class="text-xs text-slate-300">歡迎, <span id="user-display-name" class="font-semibold text-cyan-300"></span></span>
+          <button id="logout-btn" class="rounded-xl border border-slate-700 text-slate-300 text-xs px-3 py-1.5 hover:bg-slate-800 active:scale-95 transition-transform">登出</button>
+        </div>
+      </div>
+    </header>
+
+    <div id="login-screen" class="hidden flex-1 flex flex-col items-center justify-center px-4 pb-20">
+      <div class="max-w-sm w-full space-y-8">
+        <div class="space-y-2 text-center">
+          <h2 class="text-2xl font-bold text-slate-100">帳號登入</h2>
+          <p class="text-sm text-slate-400">請輸入資料以繼續</p>
+        </div>
+        <div class="space-y-4">
+            <div id="nickname-field" class="hidden transition-all duration-300">
+                <label class="block text-xs text-slate-500 mb-1 ml-1">您的暱稱 (註冊用)</label>
+                <input id="nickname-input" type="text" placeholder="例如：王小明" class="w-full rounded-2xl bg-slate-900 border border-slate-800 px-4 py-3.5 text-slate-100 placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-cyan-500/60 focus:border-cyan-500/60 transition-all" />
+            </div>
+            <div>
+                <label class="block text-xs text-slate-500 mb-1 ml-1">電子信箱</label>
+                <input id="email-input" type="email" placeholder="name@example.com" class="w-full rounded-2xl bg-slate-900 border border-slate-800 px-4 py-3.5 text-slate-100 placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-cyan-500/60 focus:border-cyan-500/60 transition-all" />
+            </div>
+            <div>
+                <label class="block text-xs text-slate-500 mb-1 ml-1">密碼</label>
+                <input id="password-input" type="password" placeholder="請輸入密碼 (至少6位)" class="w-full rounded-2xl bg-slate-900 border border-slate-800 px-4 py-3.5 text-slate-100 placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-cyan-500/60 focus:border-cyan-500/60 transition-all" />
+            </div>
+            <div class="pt-2 flex flex-col gap-3">
+                <button id="btn-submit" class="w-full rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 text-white text-sm py-3.5 font-bold shadow-lg shadow-cyan-500/30 active:scale-[0.98] transition-transform">登入</button>
+                <div class="flex items-center justify-center gap-2">
+                    <span id="switch-text" class="text-xs text-slate-500">還沒有帳號嗎？</span>
+                    <button id="btn-switch-mode" class="text-xs text-cyan-400 font-medium hover:text-cyan-300">立即註冊</button>
+                </div>
+            </div>
+        </div>
+        <div id="login-msg" class="text-center text-xs text-red-400 h-4"></div>
+        <p id="admin-badge" class="hidden text-xs text-amber-400/80 mt-4 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-center">🔒 管理員模式</p>
+      </div>
+    </div>
+
+    <div id="main-content" class="hidden flex-1 flex flex-col h-full overflow-hidden">
+      <div class="flex items-center gap-1 mb-4 p-1 bg-slate-900/50 rounded-xl border border-slate-800">
+        <button id="tab-calendar" class="flex-1 py-2 text-xs font-medium text-cyan-400 bg-slate-800 rounded-lg shadow-sm transition-all">月曆</button>
+        <button id="tab-daily" class="flex-1 py-2 text-xs font-medium text-slate-400 hover:text-slate-200 transition-all">日行程</button>
+        <button id="tab-clients" class="flex-1 py-2 text-xs font-medium text-slate-400 hover:text-slate-200 transition-all">客戶管理</button>
+      </div>
+
+      <div id="page-calendar" class="flex-1 flex flex-col min-h-0">
+        <section class="space-y-2 mb-3">
+          <div class="grid grid-cols-3 gap-2">
+             <div class="rounded-xl bg-slate-900 border border-slate-800 p-2 text-center">
+                <p class="text-[10px] text-slate-400">日目標</p>
+                <div class="text-xs mt-1"><span id="daily-current" class="font-bold text-cyan-300">0</span><span class="text-slate-500">/</span><span id="daily-target" class="text-slate-300">20</span></div>
+                <div id="daily-motivation" class="text-[9px] text-amber-400 mt-1 truncate">萬事起頭難</div>
+             </div>
+             <div class="rounded-xl bg-slate-900 border border-slate-800 p-2 text-center">
+                <p class="text-[10px] text-slate-400">週目標</p>
+                <div class="text-xs mt-1"><span id="weekly-current" class="font-bold text-amber-300">0</span><span class="text-slate-500">/</span><span id="weekly-target" class="text-slate-300">100</span></div>
+             </div>
+             <div class="rounded-xl bg-slate-900 border border-slate-800 p-2 text-center">
+                <p class="text-[10px] text-slate-400">月目標</p>
+                <div class="text-xs mt-1"><span id="monthly-current" class="font-bold text-cyan-300">0</span><span class="text-slate-500">/</span><span id="monthly-target" class="text-slate-300">400</span></div>
+             </div>
+          </div>
+          <div class="rounded-2xl bg-gradient-to-r from-amber-900/20 to-slate-900 border border-amber-500/20 px-4 py-2 flex justify-between items-center">
+             <span class="text-[10px] text-amber-200/70">本業績月 FYC</span>
+             <span class="text-base font-bold text-amber-400">$<span id="fyc-total">0</span></span>
+          </div>
+          
+          <div class="rounded-2xl bg-slate-950/50 border border-slate-800/80 px-4 py-3">
+            <p class="text-[10px] text-slate-400 mb-2">📊 本週工作分佈 (檢視與調整)</p>
+            <div id="weekly-summary" class="flex flex-wrap gap-1.5">
+                <p class="text-[10px] text-slate-500">統計中...</p>
+            </div>
+          </div>
+          <div class="rounded-2xl bg-slate-950/50 border border-slate-800/80 px-4 py-3">
+            <p class="text-[10px] text-slate-400 mb-2">🏆 本月團隊排行榜</p>
+            <div id="leaderboard" class="space-y-1.5"></div>
+          </div>
+        </section>
+        <div id="admin-notice" class="hidden mb-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 px-4 py-2"><p class="text-xs text-amber-300/90 flex items-center gap-2">🔒 管理員模式</p></div>
+        
+        <div class="flex items-center justify-between mb-2 px-1">
+          <button id="prev-month" class="p-2 text-slate-400 hover:text-white active:scale-95 transition-transform"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path></svg></button>
+          <h2 id="calendar-month" class="text-sm font-semibold"></h2>
+          <button id="next-month" class="p-2 text-slate-400 hover:text-white active:scale-95 transition-transform"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg></button>
+        </div>
+
+        <div class="flex-1 min-h-0 overflow-y-auto rounded-2xl bg-slate-950/80 border border-slate-800/90 p-3">
+          <div id="calendar-grid" class="grid grid-cols-7 gap-1 text-xs"></div>
+        </div>
+      </div>
+
+      <div id="page-daily" class="hidden flex-1 flex flex-col min-h-0 relative">
+        <div class="flex items-center justify-between mb-4 bg-slate-900/50 p-2 rounded-xl border border-slate-800">
+            <button id="prev-day" class="p-2 text-slate-400 hover:text-cyan-400"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path></svg></button>
+            <div class="text-center">
+                <h2 id="daily-view-date" class="text-sm font-bold text-slate-100"></h2>
+                <p id="daily-view-score" class="text-[10px] text-cyan-300 mt-0.5">本日得分: 0</p>
+            </div>
+            <button id="next-day" class="p-2 text-slate-400 hover:text-cyan-400"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg></button>
+        </div>
+        <div class="flex-1 overflow-y-auto pb-20">
+            <div id="daily-schedule-list" class="space-y-3"></div>
+        </div>
+        <button id="fab-add-entry" class="absolute bottom-4 right-2 w-14 h-14 bg-gradient-to-r from-cyan-500 to-blue-500 rounded-full shadow-lg shadow-cyan-500/40 flex items-center justify-center text-white active:scale-90 transition-transform z-10">
+            <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
+        </button>
+      </div>
+
+      <div id="page-clients" class="hidden flex-1 flex flex-col min-h-0">
+        <div class="mb-3 flex gap-2">
+            <div class="relative flex-1">
+                <input id="client-page-search" type="text" placeholder="🔍 搜尋客戶姓名 (點擊可編輯)..." 
+                  class="w-full rounded-xl bg-slate-900 border border-slate-800 px-4 py-3 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/60" />
+            </div>
+            <button id="btn-add-client-page" class="bg-gradient-to-r from-cyan-500 to-blue-500 text-white rounded-xl px-4 py-2 text-xs font-semibold shadow-lg shadow-cyan-500/30 active:scale-95 transition-transform whitespace-nowrap flex items-center gap-1">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
+                新增
+            </button>
+        </div>
+        
+        <div class="flex items-center gap-2 mb-3 bg-slate-900/50 p-1 rounded-lg border border-slate-800 w-fit mx-auto">
+            <button id="sort-count" onclick="window.setClientSort('count')" class="px-3 py-1.5 rounded-md text-[10px] bg-slate-700 text-cyan-400 font-medium transition-colors">🔥 依互動次數</button>
+            <button id="sort-score" onclick="window.setClientSort('score')" class="px-3 py-1.5 rounded-md text-[10px] text-slate-400 hover:text-slate-200 transition-colors">💎 依貢獻分數</button>
+        </div>
+
+        <div class="grid grid-cols-4 gap-2 mb-3">
+            <div onclick="window.filterClients('A')" class="cursor-pointer bg-red-500/10 border border-red-500/30 rounded-lg p-2 text-center hover:bg-red-500/20 transition-colors"><p class="text-[10px] text-red-300">A級</p><p id="count-grade-a" class="text-sm font-bold text-red-400">0</p></div>
+            <div onclick="window.filterClients('B')" class="cursor-pointer bg-green-500/10 border border-green-500/30 rounded-lg p-2 text-center hover:bg-green-500/20 transition-colors"><p class="text-[10px] text-green-300">B級</p><p id="count-grade-b" class="text-sm font-bold text-green-400">0</p></div>
+            <div onclick="window.filterClients('C')" class="cursor-pointer bg-yellow-500/10 border border-yellow-500/30 rounded-lg p-2 text-center hover:bg-yellow-500/20 transition-colors"><p class="text-[10px] text-yellow-300">C級</p><p id="count-grade-c" class="text-sm font-bold text-yellow-400">0</p></div>
+            <div onclick="window.filterClients('D')" class="cursor-pointer bg-slate-500/10 border border-slate-500/30 rounded-lg p-2 text-center hover:bg-slate-500/20 transition-colors"><p class="text-[10px] text-slate-300">D級</p><p id="count-grade-d" class="text-sm font-bold text-slate-400">0</p></div>
+        </div>
+        <div id="client-filter-status" class="hidden mb-3">
+            <button onclick="window.clearClientFilter()" class="w-full py-2 bg-slate-800 text-cyan-400 text-xs rounded-lg border border-slate-700 flex items-center justify-center gap-2 hover:bg-slate-700 transition-colors"><span>⬅️ 返回全部客戶</span><span id="filter-grade-label" class="text-slate-400"></span></button>
+        </div>
+        <div class="flex-1 overflow-y-auto"><div id="clients-list" class="space-y-2"></div></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="entry-modal" class="fixed inset-0 z-30 hidden items-end justify-center md:items-center px-0 md:px-4 pb-0 md:pb-10">
+    <div id="modal-backdrop" class="absolute inset-0 modal-backdrop"></div>
+    <div class="relative w-full max-w-md mx-auto bg-slate-950/95 border border-slate-800/90 rounded-t-3xl md:rounded-3xl shadow-2xl shadow-black/60 pb-8 pt-3 px-4 md:px-5 max-h-[90vh] overflow-y-auto">
+      <div class="w-12 h-1 rounded-full bg-slate-700/70 mx-auto mb-2 md:hidden"></div>
+      <div class="flex items-start justify-between mb-3">
+        <div><p id="modal-date" class="text-xs text-slate-400"></p><h2 class="text-sm font-semibold mt-0.5">行程編輯</h2></div>
+        <button id="modal-close" class="p-1 text-slate-400 hover:text-slate-200 rounded-full">✕</button>
+      </div>
+      <div class="space-y-4 text-xs">
+        <div><label class="block text-[11px] text-slate-400 mb-1.5">時段</label><select id="time-slot" class="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5 text-xs text-slate-100"></select></div>
+        <div>
+          <label class="block text-[11px] text-slate-400 mb-1.5">客戶 <span class="text-red-400">*</span></label>
+          <div class="relative">
+            <input id="client-search" type="text" placeholder="搜尋客戶名稱..." class="w-full rounded-2xl bg-slate-950 border border-slate-800 px-3 py-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/60" />
+            <div id="client-suggestions" class="hidden absolute z-10 w-full mt-1 bg-slate-900 border border-slate-800 rounded-xl max-h-48 overflow-y-auto shadow-xl"></div>
+          </div>
+          <button id="add-client-btn" class="mt-2 text-cyan-400 text-[11px] hover:text-cyan-300">+ 新增客戶</button>
+          <div id="selected-client-info" class="hidden mt-2 p-2 rounded-xl border"></div>
+        </div>
+        <div><label class="block text-[11px] text-slate-400 mb-1.5">工作項目 (可複選)</label><div id="work-types-grid" class="grid grid-cols-2 gap-2"></div></div>
+        <div id="submission-section" class="hidden animate-in fade-in slide-in-from-top-2 duration-300">
+          <div class="p-3 rounded-xl bg-amber-900/10 border border-amber-500/20">
+            <label class="block text-[11px] text-amber-400 mb-2 font-medium">✨ 成交資料 (簽要保書)</label>
+            <div class="space-y-2">
+                <input id="product-name" type="text" placeholder="商品名稱" class="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500/60" />
+                <div class="grid grid-cols-2 gap-2">
+                <input id="fyp" type="number" placeholder="FYP" class="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500/60" />
+                <input id="fyc" type="number" placeholder="FYC" class="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500/60" />
+                </div>
+            </div>
+          </div>
+        </div>
+        <div>
+          <label for="note-input" class="block text-[11px] text-slate-400 mb-1.5">備註</label>
+          <textarea id="note-input" rows="2" class="w-full rounded-2xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/60 resize-none" placeholder="補充說明..."></textarea>
+        </div>
+      </div>
+      <div class="mt-4 flex items-center justify-between gap-2">
+        <button id="delete-entry" class="flex-1 rounded-2xl border border-red-500/60 text-red-300 text-xs py-2.5 font-medium hover:bg-red-500/10 hidden">刪除</button>
+        <button id="save-entry" class="flex-[2] rounded-2xl bg-gradient-to-r from-cyan-400 via-sky-400 to-blue-400 text-slate-950 text-xs py-2.5 font-semibold shadow-lg shadow-cyan-500/40">儲存</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="client-modal" class="fixed inset-0 z-40 hidden items-end justify-center md:items-center px-0 md:px-4 pb-0 md:pb-10">
+    <div class="absolute inset-0 modal-backdrop"></div>
+    <div class="relative w-full max-w-md mx-auto bg-slate-950/95 border border-slate-800/90 rounded-t-3xl md:rounded-3xl shadow-2xl shadow-black/60 pb-4 pt-3 px-4 md:px-5">
+      <div class="w-12 h-1 rounded-full bg-slate-700/70 mx-auto mb-2 md:hidden"></div>
+      <div class="flex items-start justify-between mb-3">
+        <h2 id="client-modal-title" class="text-sm font-semibold">新增客戶</h2>
+        <button id="client-modal-close" class="p-1 text-slate-400 hover:text-slate-200 rounded-full">✕</button>
+      </div>
+      
+      <div id="client-insight-box" class="hidden mb-3 p-3 bg-amber-900/10 border border-amber-500/20 rounded-xl space-y-1">
+          <p class="text-[10px] text-amber-200/70 uppercase font-bold tracking-wide">Recent Activity (60 Days)</p>
+          <div class="flex justify-between items-end">
+              <div class="text-xs text-slate-300 space-y-0.5">
+                  <p id="insight-last-date">最後互動：無</p>
+                  <p id="insight-last-item" class="text-slate-400 truncate max-w-[180px]">項目：-</p>
+              </div>
+              <div class="text-right">
+                  <p class="text-[10px] text-amber-200/70">總貢獻分</p>
+                  <p id="insight-total-score" class="text-xl font-bold text-amber-400">0</p>
+              </div>
+          </div>
+      </div>
+
+      <div class="space-y-3 text-xs">
+        <div><label class="block text-[11px] text-slate-400 mb-1.5">姓名 <span class="text-red-400">*</span></label><input id="client-name" type="text" class="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-slate-100" /></div>
+        <div>
+          <label class="block text-[11px] text-slate-400 mb-1.5">等級</label>
+          <div class="flex gap-2">
+            <label class="flex-1"><input type="radio" name="client-grade" value="A" class="mr-1" /> A級</label>
+            <label class="flex-1"><input type="radio" name="client-grade" value="B" class="mr-1" /> B級</label>
+            <label class="flex-1"><input type="radio" name="client-grade" value="C" class="mr-1" /> C級</label>
+            <label class="flex-1"><input type="radio" name="client-grade" value="D" class="mr-1" checked /> D級</label>
+          </div>
+        </div>
+        <div>
+          <label class="block text-[11px] text-slate-400 mb-1.5">聯絡方式</label>
+          <div class="space-y-1.5">
+            <label class="flex items-center"><input type="checkbox" value="IG" class="mr-2" /> IG</label>
+            <label class="flex items-center"><input type="checkbox" value="FB" class="mr-2" /> FB</label>
+            <label class="flex items-center"><input type="checkbox" value="LINE" class="mr-2" /> LINE</label>
+            <label class="flex items-center"><input type="checkbox" value="手機" class="mr-2" /> 手機</label>
+          </div>
+        </div>
+        <div><label class="block text-[11px] text-slate-400 mb-1.5">備註</label><textarea id="client-note" rows="2" class="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-slate-100 resize-none"></textarea></div>
+      </div>
+      <div class="mt-4"><button id="save-client" class="w-full rounded-2xl bg-gradient-to-r from-cyan-400 via-sky-400 to-blue-400 text-slate-950 text-xs py-2.5 font-semibold">儲存</button></div>
+    </div>
+  </div>
+
+  <script type="module">
+    await new Promise((resolve) => { const checkFirebase = setInterval(() => { if (window.firebaseModules) { clearInterval(checkFirebase); resolve(); } }, 50); });
+    const { initializeApp, getFirestore, collection, addDoc, query, where, onSnapshot, deleteDoc, doc, serverTimestamp, orderBy, limit, getDocs, updateDoc, getDoc, getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, setPersistence, browserLocalPersistence, updateProfile } = window.firebaseModules;
+    
+    // Config
+    const firebaseConfig = {
+      apiKey: "AIzaSyCyqNiDKvy3ouvompCG_k2iU1NFjVuN7fs",
+      authDomain: "salesteampwa.firebaseapp.com",
+      projectId: "salesteampwa",
+      storageBucket: "salesteampwa.firebasestorage.app",
+      messagingSenderId: "1033418578877",
+      appId: "1:1033418578877:web:4f240c70c03c600eee90d4",
+      measurementId: "G-BZ7K1D9XMF"
+    };
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+    const auth = getAuth(app);
+    const WORK_LOGS_COLLECTION = "workLogs";
+    const CLIENTS_COLLECTION = "clients";
+    const ADMIN_EMAILS = ['你的_GMAIL_EMAIL_填在這裡@gmail.com'];
+    function isAdmin(user) { return user && ADMIN_EMAILS.includes(user.email); }
+
+    // Const (New Item Added: COFFEE_METHOD)
+    const SCORE_TYPES = {
+      SAY_HI: { id: "SAY_HI", label: "Say Hi", score: 1 },
+      NEW_LIST: { id: "NEW_LIST", label: "新名單", score: 1 },
+      COFFEE_METHOD: { id: "COFFEE_METHOD", label: "咖啡法", score: 2 },
+      MEETING_SCHEDULED: { id: "MEETING_SCHEDULED", label: "約到見面時間", score: 2 },
+      EIGHT_STEPS: { id: "EIGHT_STEPS", label: "天龍八部", score: 3 },
+      FULL_QUESTIONNAIRE: { id: "FULL_QUESTIONNAIRE", label: "完整問卷", score: 3 },
+      PRODUCT_DEMO: { id: "PRODUCT_DEMO", label: "商品完美演出", score: 3 },
+      INTERVIEW: { id: "INTERVIEW", label: "面談", score: 3 },
+      COMPANY_EVENT: { id: "COMPANY_EVENT", label: "參加公司活動", score: 3 },
+      SIGN_APPLICATION: { id: "SIGN_APPLICATION", label: "簽要保書", score: 4 },
+      SIGN_HR: { id: "SIGN_HR", label: "簽人事", score: 4 },
+      EXAM_REGISTRATION: { id: "EXAM_REGISTRATION", label: "報名考試", score: 4 },
+      POLICY_RECEIVED: { id: "POLICY_RECEIVED", label: "簽收保單", score: 5 },
+      PARTNER_NEW_ACHIEVEMENT: { id: "PARTNER_NEW_ACHIEVEMENT", label: "夥伴新人舉績", score: 5 },
+    };
+    const SCORE_TYPE_LIST = Object.values(SCORE_TYPES);
+    const CLIENT_GRADE_COLORS = { A: "bg-red-500/20 border-red-500/60 text-red-300", B: "bg-green-500/20 border-green-500/60 text-green-300", C: "bg-yellow-500/20 border-yellow-500/60 text-yellow-300", D: "bg-slate-500/20 border-slate-500/60 text-slate-300" };
+    const MOTIVATION_TEXTS = [{ min: 0, max: 5, text: "萬事起頭難" }, { min: 5, max: 10, text: "漸入佳境" }, { min: 10, max: 15, text: "持續前進" }, { min: 15, max: 20, text: "接近目標" }, { min: 20, max: Infinity, text: "你是神！" }];
+
+    let currentDate = new Date(); let selectedDate = new Date(); let currentUser = null; let isAdminUser = false;
+    let currentEntryId = null; let currentEditingClientId = null; let clientGradeFilter = null;
+    let clientSortBy = 'count'; // 'count' or 'score'
+    let firestoreUnsubscribe = null; let clientsUnsubscribe = null;
+    let allEntries = []; let allClients = [];
+    let selectedClientId = null; let selectedWorkTypes = []; let currentModalDate = null;
+    let isRegisterMode = false; // Toggle login/register
+
+    // Utils
+    function pad(n) { return n.toString().padStart(2, "0"); }
+    function formatDateKey(d) { return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; }
+    function parseDateKey(k) { const [y, m, d] = k.split("-").map(Number); return new Date(y, m-1, d); }
+    function getFiscalMonthRange(d) {
+      const year = d.getFullYear(); const month = d.getMonth(); const day = d.getDate();
+      let fiscalYear = day >= 21 ? year : (month===0 ? year-1 : year);
+      let fiscalMonth = day >= 21 ? month : (month===0 ? 11 : month-1);
+      return { start: new Date(fiscalYear, fiscalMonth, 21), end: new Date(fiscalYear, fiscalMonth+1, 20, 23, 59, 59, 999) };
+    }
+    function getWeekRange(d) {
+      const day = d.getDay() || 7; const monday = new Date(d); monday.setDate(d.getDate() - (day-1));
+      const sunday = new Date(monday); sunday.setDate(monday.getDate()+6); monday.setHours(0,0,0,0); sunday.setHours(23,59,59,999);
+      return { start: monday, end: sunday };
+    }
+    function calculateScore(types) { if (!Array.isArray(types)) return 0; return types.reduce((sum, id) => sum + (SCORE_TYPES[id]?.score || 0), 0); }
+    function getMotivationText(score) { for (const m of MOTIVATION_TEXTS) if (score >= m.min && score < m.max) return m.text; return MOTIVATION_TEXTS[MOTIVATION_TEXTS.length-1].text; }
+
+    // Listeners
+    function setupFirestoreListener() {
+      if (!currentUser) return;
+      if (firestoreUnsubscribe) firestoreUnsubscribe(); if (clientsUnsubscribe) clientsUnsubscribe();
+      
+      let q = isAdminUser ? query(collection(db, WORK_LOGS_COLLECTION), orderBy("date", "asc")) : query(collection(db, WORK_LOGS_COLLECTION), where("userEmail", "==", currentUser.email), orderBy("date", "asc"));
+      firestoreUnsubscribe = onSnapshot(q, (snapshot) => {
+        allEntries = []; snapshot.forEach((d) => allEntries.push({ id: d.id, ...d.data() }));
+        renderCalendar(); updateDashboard(); renderClientsPage(); renderDailyPage();
+      });
+
+      const qClients = query(collection(db, CLIENTS_COLLECTION), where("createdBy", "==", currentUser.uid), orderBy("name", "asc"));
+      clientsUnsubscribe = onSnapshot(qClients, (snapshot) => {
+        allClients = []; snapshot.forEach((d) => allClients.push({ id: d.id, ...d.data() }));
+        renderClientsPage();
+      });
+    }
+
+    // Dashboard
+    function updateDashboard() {
+      const today = formatDateKey(new Date());
+      const entries = isAdminUser ? allEntries : allEntries.filter(e => e.userEmail === currentUser?.email);
+      const dailyScore = entries.filter(e=>e.date===today).reduce((s,e)=>s+calculateScore(e.types),0);
+      const wR = getWeekRange(new Date()); const weeklyScore = entries.filter(e=>{const d=parseDateKey(e.date);return d>=wR.start&&d<=wR.end}).reduce((s,e)=>s+calculateScore(e.types),0);
+      const fR = getFiscalMonthRange(new Date()); const monthlyScore = entries.filter(e=>{const d=parseDateKey(e.date);return d>=fR.start&&d<=fR.end}).reduce((s,e)=>s+calculateScore(e.types),0);
+      const fyc = entries.filter(e=>{const d=parseDateKey(e.date);return d>=fR.start&&d<=fR.end&&e.submission?.fyc}).reduce((s,e)=>s+(e.submission.fyc||0),0);
+      
+      document.getElementById("daily-current").textContent = dailyScore;
+      document.getElementById("daily-motivation").textContent = getMotivationText(dailyScore);
+      document.getElementById("weekly-current").textContent = weeklyScore;
+      document.getElementById("monthly-current").textContent = monthlyScore;
+      document.getElementById("fyc-total").textContent = fyc.toLocaleString();
+
+      // Weekly Summary Logic
+      const weeklyEntries = entries.filter(e => { const d = parseDateKey(e.date); return d >= wR.start && d <= wR.end; });
+      const typeCounts = {};
+      weeklyEntries.forEach(e => {
+          if(e.types) e.types.forEach(t => { typeCounts[t] = (typeCounts[t] || 0) + 1; });
+      });
+      const sortedTypes = Object.entries(typeCounts).sort((a,b) => b[1] - a[1]); // Sort by count
+      const summaryEl = document.getElementById("weekly-summary");
+      if(sortedTypes.length === 0) {
+          summaryEl.innerHTML = '<span class="text-[10px] text-slate-500">尚無紀錄</span>';
+      } else {
+          summaryEl.innerHTML = sortedTypes.map(([tid, count]) => {
+              const label = SCORE_TYPES[tid]?.label || tid;
+              return `<span class="px-2 py-1 bg-slate-800 rounded text-[10px] text-cyan-300 border border-slate-700">${label}: ${count}</span>`;
+          }).join('');
+      }
+
+      const userScores = {};
+      allEntries.forEach(e => {
+        const d = parseDateKey(e.date);
+        if (d >= fR.start && d <= fR.end) {
+            if (!userScores[e.userEmail]) userScores[e.userEmail] = { name: e.userName, score: 0 };
+            userScores[e.userEmail].score += calculateScore(e.types);
+        }
+      });
+      const lb = Object.values(userScores).sort((a,b) => b.score - a.score).slice(0, 3);
+      document.getElementById("leaderboard").innerHTML = lb.length === 0 ? '<p class="text-[10px] text-slate-500">尚無資料</p>' : lb.map((i, idx) => `<div class="flex justify-between text-[10px]"><span class="text-slate-300 flex gap-1"><span class="${idx===0?'text-amber-400':'text-slate-500'} font-bold">#${idx+1}</span> ${i.name}</span><span class="font-semibold text-cyan-300">${i.score} 分</span></div>`).join('');
+    }
+
+    // Render Calendar
+    function renderCalendar() {
+      const year = currentDate.getFullYear(); const month = currentDate.getMonth();
+      const startDate = new Date(year, month, 1); startDate.setDate(startDate.getDate() - startDate.getDay());
+      document.getElementById("calendar-month").textContent = `${year}年${month+1}月`;
+      const grid = document.getElementById("calendar-grid"); grid.innerHTML = "";
+      ["日", "一", "二", "三", "四", "五", "六"].forEach(d => grid.innerHTML += `<div class="text-center text-[10px] text-slate-400 py-1">${d}</div>`);
+      const todayKey = formatDateKey(new Date());
+      const entries = isAdminUser ? allEntries : allEntries.filter(e => e.userEmail === currentUser?.email);
+      const scores = {}; entries.forEach(e => scores[e.date] = (scores[e.date] || 0) + calculateScore(e.types));
+      for (let i = 0; i < 42; i++) {
+        const d = new Date(startDate); d.setDate(startDate.getDate() + i);
+        const k = formatDateKey(d); const isCurr = d.getMonth() === month; const isToday = k === todayKey; const sc = scores[k] || 0;
+        const btn = document.createElement("button");
+        btn.className = `aspect-square rounded-lg border text-[10px] flex flex-col items-center justify-center ${!isCurr ? "text-slate-600 border-slate-800/50" : isToday ? "bg-cyan-500/10 border-cyan-400 text-cyan-200" : "border-slate-800 text-slate-200 hover:bg-slate-800"}`;
+        btn.innerHTML = `<span class="${isToday?'font-bold':''}">${d.getDate()}</span>${sc!==0?`<span class="text-[9px] mt-0.5 text-cyan-300">+${sc}</span>`:''}`;
+        btn.addEventListener("click", () => { selectedDate = new Date(d); switchTab('daily'); });
+        grid.appendChild(btn);
+      }
+    }
+
+    // Render Daily
+    function renderDailyPage() {
+        const dateKey = formatDateKey(selectedDate);
+        const entries = (isAdminUser ? allEntries : allEntries.filter(e => e.userEmail === currentUser?.email)).filter(e => e.date === dateKey).sort((a,b)=>(a.timeSlot||"00:00").localeCompare(b.timeSlot||"00:00"));
+        const dailyScore = entries.reduce((sum, e) => sum + calculateScore(e.types), 0);
+        document.getElementById("daily-view-date").textContent = `${selectedDate.getFullYear()}年${selectedDate.getMonth()+1}月${selectedDate.getDate()}日`;
+        document.getElementById("daily-view-score").textContent = `本日得分: ${dailyScore}`;
+        
+        const listEl = document.getElementById("daily-schedule-list");
+        if (entries.length === 0) { listEl.innerHTML = `<div class="flex flex-col items-center justify-center py-10 text-slate-500"><p class="text-sm">本日尚無行程</p><p class="text-xs mt-1">點擊右下角按鈕新增</p></div>`; }
+        else {
+            listEl.innerHTML = entries.map(e => {
+                const client = allClients.find(c => c.id === e.clientId);
+                const gradeColor = client ? (CLIENT_GRADE_COLORS[client.grade] || CLIENT_GRADE_COLORS.D) : CLIENT_GRADE_COLORS.D;
+                const score = calculateScore(e.types);
+                const tags = e.types.map(tid => { const t = SCORE_TYPES[tid]; return `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] bg-slate-800 text-slate-300 border border-slate-700">${t?.label} <span class="text-cyan-400 ml-1">+${t?.score}</span></span>`; }).join('');
+                const clientNoteHtml = client?.note ? `<div class="text-[10px] text-amber-300 bg-amber-900/20 px-2 py-1 rounded mt-2 border border-amber-500/20 flex items-start gap-1"><span>📝</span><span>備註：${client.note}</span></div>` : '';
+                return `
+                <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800 hover:border-slate-700 transition-colors cursor-pointer" onclick="window.editEntry('${e.id}')">
+                    <div class="flex items-start justify-between mb-2">
+                        <div class="flex items-center gap-2"><span class="text-xs font-mono text-cyan-400 bg-cyan-900/20 px-1.5 py-0.5 rounded">${e.timeSlot || '??:??'}</span><div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full ${gradeColor.split(' ')[0]} border ${gradeColor.split(' ')[1]}"></span><span class="text-sm font-semibold">${e.clientName}</span></div></div>
+                        <span class="text-xs font-bold text-cyan-300">+${score}</span>
+                    </div>
+                    <div class="flex flex-wrap gap-1 mb-2">${tags}</div>
+                    ${e.note ? `<p class="text-[10px] text-slate-500 line-clamp-1 border-t border-slate-800/50 pt-1 mt-1">${e.note}</p>` : ''}
+                    ${clientNoteHtml}
+                </div>`;
+            }).join('');
+        }
+    }
+
+    // Render Clients
+    function renderClientsPage() {
+        const counts = { A: 0, B: 0, C: 0, D: 0 };
+        allClients.forEach(c => { const g = c.grade || 'D'; if (counts[g] !== undefined) counts[g]++; });
+        document.getElementById("count-grade-a").textContent = counts.A;
+        document.getElementById("count-grade-b").textContent = counts.B;
+        document.getElementById("count-grade-c").textContent = counts.C;
+        document.getElementById("count-grade-d").textContent = counts.D;
+
+        const filterStatus = document.getElementById("client-filter-status");
+        const filterLabel = document.getElementById("filter-grade-label");
+        if (clientGradeFilter) {
+            filterStatus.classList.remove("hidden");
+            filterLabel.textContent = `(顯示 ${clientGradeFilter} 級)`;
+        } else {
+            filterStatus.classList.add("hidden");
+        }
+
+        // Toggle Buttons Style
+        const btnCount = document.getElementById("sort-count");
+        const btnScore = document.getElementById("sort-score");
+        if(clientSortBy === 'count') {
+            btnCount.classList.replace("text-slate-400", "text-cyan-400"); btnCount.classList.add("bg-slate-700");
+            btnScore.classList.replace("text-cyan-400", "text-slate-400"); btnScore.classList.remove("bg-slate-700");
+        } else {
+            btnScore.classList.replace("text-slate-400", "text-cyan-400"); btnScore.classList.add("bg-slate-700");
+            btnCount.classList.replace("text-cyan-400", "text-slate-400"); btnCount.classList.remove("bg-slate-700");
+        }
+
+        const searchTerm = document.getElementById("client-page-search").value.toLowerCase();
+        const list = document.getElementById("clients-list");
+        if (!list) return;
+
+        // Calc interactions & Score (60 Days)
+        const stats = {}; const limitD = new Date(); limitD.setDate(limitD.getDate()-60); const lStr = formatDateKey(limitD);
+        const entries = isAdminUser ? allEntries : allEntries.filter(e => e.userEmail === currentUser?.email);
+        entries.forEach(e => { 
+            if(e.date>=lStr && e.clientId) { 
+                if(!stats[e.clientId]) stats[e.clientId]={c:0, s:0, d:e.date}; 
+                stats[e.clientId].c++; 
+                stats[e.clientId].s += calculateScore(e.types);
+                if(e.date>stats[e.clientId].d) stats[e.clientId].d=e.date; 
+            } 
+        });
+
+        let filtered = allClients.filter(c => c.name.toLowerCase().includes(searchTerm));
+        if (clientGradeFilter) { filtered = filtered.filter(c => (c.grade || 'D') === clientGradeFilter); }
+
+        // Sorting Logic
+        const res = filtered.map(c => ({...c, ic: stats[c.id]?.c||0, is: stats[c.id]?.s||0, ld: stats[c.id]?.d})).sort((a,b) => {
+            if (clientSortBy === 'score') return b.is - a.is; // Sort by Score
+            return b.ic - a.ic; // Sort by Count (Default)
+        });
+
+        list.innerHTML = res.length === 0 ? '<p class="text-center text-slate-400 text-sm py-8">無符合的客戶</p>' : 
+          res.map(c => {
+             const gradeColor = CLIENT_GRADE_COLORS[c.grade] || CLIENT_GRADE_COLORS.D;
+             return `
+             <div class="rounded-xl bg-slate-900/80 border border-slate-800 p-3 flex justify-between items-center mb-2 cursor-pointer hover:bg-slate-800 transition-colors" onclick="window.editClient('${c.id}')">
+               <div>
+                 <div class="flex items-center gap-2 mb-1">
+                   <span class="w-2.5 h-2.5 rounded-full ${gradeColor.split(' ')[0]} border ${gradeColor.split(' ')[1]}"></span>
+                   <span class="font-semibold text-sm">${c.name}</span>
+                 </div>
+                 <p class="text-[10px] text-slate-500">${c.ld ? `最後互動: ${c.ld}` : '近60天無互動'}</p>
+               </div>
+               <div class="text-right">
+                  <div class="flex flex-col items-end gap-1">
+                    <span class="text-xs font-mono text-cyan-400 bg-cyan-900/20 px-2 py-0.5 rounded-lg">${c.ic} 次</span>
+                    <span class="text-[10px] font-mono text-amber-400 bg-amber-900/20 px-2 py-0.5 rounded-lg border border-amber-500/20">+${c.is} 分</span>
+                  </div>
+               </div>
+             </div>`;
+          }).join('');
+    }
+
+    window.filterClients = (grade) => { clientGradeFilter = grade; renderClientsPage(); };
+    window.clearClientFilter = () => { clientGradeFilter = null; renderClientsPage(); };
+    window.setClientSort = (type) => { clientSortBy = type; renderClientsPage(); };
+
+    // Handlers
+    window.editEntry = (id) => openDateModal(formatDateKey(selectedDate), id);
+    window.editClient = (id) => {
+        const c = allClients.find(x => x.id === id); if (!c) return; currentEditingClientId = id;
+        document.getElementById("client-modal-title").textContent = "編輯客戶資料"; document.getElementById("client-name").value = c.name;
+        if(c.grade) document.querySelector(`input[name="client-grade"][value="${c.grade}"]`).checked = true;
+        document.querySelectorAll('#client-modal input[type="checkbox"]').forEach(cb => cb.checked = c.contactMethods?.includes(cb.value));
+        document.getElementById("client-note").value = c.note || ""; 
+        
+        // Insight Logic
+        const limitD = new Date(); limitD.setDate(limitD.getDate()-60); const lStr = formatDateKey(limitD);
+        const entries = (isAdminUser ? allEntries : allEntries.filter(e => e.userEmail === currentUser?.email)).filter(e => e.clientId === id && e.date >= lStr);
+        entries.sort((a,b) => b.date.localeCompare(a.date));
+        
+        const lastEntry = entries[0];
+        const totalScore = entries.reduce((acc, e) => acc + calculateScore(e.types), 0);
+        
+        document.getElementById("insight-last-date").textContent = lastEntry ? `最後互動：${lastEntry.date}` : "最後互動：近60天無";
+        const itemText = lastEntry ? lastEntry.types.map(t => SCORE_TYPES[t]?.label).join(", ") : "-";
+        document.getElementById("insight-last-item").textContent = `項目：${itemText}`;
+        document.getElementById("insight-total-score").textContent = totalScore;
+        document.getElementById("client-insight-box").classList.remove("hidden");
+
+        document.getElementById("client-modal").classList.remove("hidden");
+    };
+    
+    function openClientModal() {
+        currentEditingClientId = null; document.getElementById("client-modal-title").textContent = "新增客戶"; document.getElementById("client-name").value = "";
+        document.querySelector('input[name="client-grade"][value="D"]').checked = true; document.querySelectorAll('#client-modal input[type="checkbox"]').forEach(cb => cb.checked = false);
+        document.getElementById("client-note").value = ""; 
+        document.getElementById("client-insight-box").classList.add("hidden"); 
+        document.getElementById("client-modal").classList.remove("hidden");
+    }
+
+    // Modal Logic (Entry)
+    function openDateModal(dateKey, entryId = null) {
+      currentModalDate = dateKey; currentEntryId = entryId; selectedClientId = null; selectedWorkTypes = [];
+      const d = parseDateKey(dateKey); document.getElementById("modal-date").textContent = `${d.getFullYear()}年${d.getMonth()+1}月${d.getDate()}日`;
+      const sel = document.getElementById("time-slot"); sel.innerHTML = ""; for(let i=8; i<=22; i++) { const h=pad(i)+":00"; const opt=document.createElement("option"); opt.value=h; opt.text=h; if(i===9)opt.selected=true; sel.appendChild(opt); }
+      document.getElementById("client-search").value=""; document.getElementById("client-suggestions").classList.add("hidden"); document.getElementById("selected-client-info").classList.add("hidden");
+      document.getElementById("note-input").value=""; document.getElementById("submission-section").classList.add("hidden"); document.getElementById("delete-entry").classList.add("hidden");
+      document.getElementById("product-name").value=""; document.getElementById("fyp").value=""; document.getElementById("fyc").value="";
+      if(entryId) {
+        const e = allEntries.find(x => x.id === entryId);
+        if(e) {
+            sel.value = e.timeSlot || "09:00"; selectedClientId = e.clientId; selectedWorkTypes = e.types || [];
+            document.getElementById("client-search").value = e.clientName; const client = allClients.find(c => c.id === e.clientId); if(client) renderSelectedClient(client);
+            document.getElementById("note-input").value = e.note || "";
+            if(e.submission) { document.getElementById("product-name").value = e.submission.productName||""; document.getElementById("fyp").value = e.submission.fyp||""; document.getElementById("fyc").value = e.submission.fyc||""; }
+            document.getElementById("delete-entry").classList.remove("hidden");
+        }
+      }
+      renderWorkTypes(); document.getElementById("entry-modal").classList.remove("hidden");
+    }
+
+    function renderWorkTypes() {
+        document.getElementById("work-types-grid").innerHTML = SCORE_TYPE_LIST.map(t => {
+            const checked = selectedWorkTypes.includes(t.id) ? 'checked' : '';
+            return `<label class="flex items-center gap-2 p-2 rounded-xl border border-slate-700 bg-slate-900/50 cursor-pointer hover:bg-slate-800/50"><input type="checkbox" value="${t.id}" class="work-type-checkbox accent-cyan-500" ${checked} /><span class="text-[11px] flex-1">${t.label}</span><span class="text-[10px] text-cyan-300">+${t.score}</span></label>`;
+        }).join('');
+        document.querySelectorAll('.work-type-checkbox').forEach(cb => cb.addEventListener('change', () => { selectedWorkTypes = Array.from(document.querySelectorAll('.work-type-checkbox:checked')).map(c=>c.value); document.getElementById("submission-section").classList.toggle("hidden", !selectedWorkTypes.includes('SIGN_APPLICATION')); }));
+        document.getElementById("submission-section").classList.toggle("hidden", !selectedWorkTypes.includes('SIGN_APPLICATION'));
+    }
+
+    function renderSelectedClient(c) {
+        const gradeColor = CLIENT_GRADE_COLORS[c.grade] || CLIENT_GRADE_COLORS.D;
+        document.getElementById("selected-client-info").innerHTML = `<div class="flex items-center gap-2"><span class="w-3 h-3 rounded-full ${gradeColor.split(' ')[0]} border ${gradeColor.split(' ')[1]}"></span><span class="font-semibold text-xs">${c.name}</span></div>`;
+        document.getElementById("selected-client-info").classList.remove("hidden");
+    }
+
+    function switchTab(t) {
+        ["calendar", "daily", "clients"].forEach(x => { const b=document.getElementById(`tab-${x}`), p=document.getElementById(`page-${x}`); if(x===t){b.classList.add("bg-slate-800","text-cyan-400");b.classList.remove("text-slate-400");p.classList.remove("hidden");}else{b.classList.remove("bg-slate-800","text-cyan-400");b.classList.add("text-slate-400");p.classList.add("hidden");} });
+        if(t==="daily") renderDailyPage(); if(t==="clients") renderClientsPage(); if(t==="calendar") renderCalendar();
+    }
+
+    // ---------- EMAIL AUTH LOGIC ----------
+    const btnSubmit = document.getElementById("btn-submit");
+    const btnSwitch = document.getElementById("btn-switch-mode");
+    const nicknameField = document.getElementById("nickname-field");
+    const switchText = document.getElementById("switch-text");
+    const loginMsg = document.getElementById("login-msg");
+
+    const showMsg = (msg) => { loginMsg.textContent = msg; setTimeout(() => loginMsg.textContent = "", 3000); };
+
+    btnSwitch.addEventListener("click", () => {
+        isRegisterMode = !isRegisterMode;
+        if(isRegisterMode) {
+            btnSubmit.textContent = "註冊並登入"; btnSwitch.textContent = "返回登入"; switchText.textContent = "已經有帳號？"; nicknameField.classList.remove("hidden");
+        } else {
+            btnSubmit.textContent = "登入"; btnSwitch.textContent = "立即註冊"; switchText.textContent = "還沒有帳號嗎？"; nicknameField.classList.add("hidden");
+        }
+    });
+
+    btnSubmit.addEventListener("click", async () => {
+        const email = document.getElementById("email-input").value;
+        const password = document.getElementById("password-input").value;
+        if(!email || !password) { showMsg("請輸入完整資料"); return; }
+        if(password.length < 6) { showMsg("密碼至少 6 位"); return; }
+
+        try {
+            await setPersistence(auth, browserLocalPersistence);
+            
+            if(isRegisterMode) {
+                const nickname = document.getElementById("nickname-input").value;
+                if(!nickname) { showMsg("請輸入您的暱稱"); return; }
+                const userCred = await createUserWithEmailAndPassword(auth, email, password);
+                await updateProfile(userCred.user, { displayName: nickname });
+            } else {
+                await signInWithEmailAndPassword(auth, email, password);
+            }
+        } catch (e) {
+            console.error(e);
+            if(e.code === 'auth/email-already-in-use') showMsg("Email 已註冊，請直接登入");
+            else if(e.code === 'auth/invalid-credential' || e.code === 'auth/user-not-found') showMsg("帳號或密碼錯誤");
+            else showMsg("操作失敗：" + e.message);
+        }
+    });
+
+    document.getElementById("logout-btn")?.addEventListener("click", () => signOut(auth));
+    
+    // Tab Binds
+    document.getElementById("tab-calendar").addEventListener("click", () => switchTab("calendar"));
+    document.getElementById("tab-daily").addEventListener("click", () => switchTab("daily"));
+    document.getElementById("tab-clients").addEventListener("click", () => switchTab("clients"));
+    document.getElementById("prev-day").addEventListener("click", () => { selectedDate.setDate(selectedDate.getDate()-1); renderDailyPage(); });
+    document.getElementById("next-day").addEventListener("click", () => { selectedDate.setDate(selectedDate.getDate()+1); renderDailyPage(); });
+    document.getElementById("prev-month").addEventListener("click", () => { currentDate.setMonth(currentDate.getMonth()-1); renderCalendar(); });
+    document.getElementById("next-month").addEventListener("click", () => { currentDate.setMonth(currentDate.getMonth()+1); renderCalendar(); });
+
+    document.getElementById("fab-add-entry").addEventListener("click", () => openDateModal(formatDateKey(selectedDate)));
+    document.getElementById("client-page-search").addEventListener("input", renderClientsPage);
+    document.getElementById("btn-add-client-page").addEventListener("click", () => openClientModal());
+
+    document.getElementById("save-entry").addEventListener("click", async () => {
+         if(!currentModalDate || !currentUser) return;
+         if(!selectedClientId) { alert("請選擇客戶"); return; }
+         if(selectedWorkTypes.length===0) { alert("請選擇工作"); return; }
+         const client = allClients.find(c=>c.id===selectedClientId);
+         const submission = selectedWorkTypes.includes('SIGN_APPLICATION') ? { productName: document.getElementById("product-name").value, fyp: parseFloat(document.getElementById("fyp").value)||0, fyc: parseFloat(document.getElementById("fyc").value)||0 } : null;
+         const data = { date: currentModalDate, timeSlot: document.getElementById("time-slot").value, types: selectedWorkTypes, clientId: selectedClientId, clientName: client.name, note: document.getElementById("note-input").value, userName: currentUser.displayName || currentUser.email.split('@')[0], userEmail: currentUser.email, uid: currentUser.uid, submission, createdAt: serverTimestamp() };
+         try { if(currentEntryId) await deleteDoc(doc(db, WORK_LOGS_COLLECTION, currentEntryId)); await addDoc(collection(db, WORK_LOGS_COLLECTION), data); document.getElementById("entry-modal").classList.add("hidden"); renderDailyPage(); } catch(e){console.error(e);alert("Error");}
+    });
+    document.getElementById("delete-entry").addEventListener("click", async () => { if(currentEntryId && confirm("刪除？")) { await deleteDoc(doc(db, WORK_LOGS_COLLECTION, currentEntryId)); document.getElementById("entry-modal").classList.add("hidden"); renderDailyPage(); }});
+
+    document.getElementById("save-client").addEventListener("click", async () => {
+        const name=document.getElementById("client-name").value; if(!name)return;
+        const grade=document.querySelector('input[name="client-grade"]:checked').value;
+        const contactMethods = Array.from(document.querySelectorAll('#client-modal input[type="checkbox"]:checked')).map(c=>c.value);
+        const note = document.getElementById("client-note").value;
+        const data = { name, grade, contactMethods, note, createdBy: currentUser.uid, updatedAt: serverTimestamp() };
+        try {
+            if(currentEditingClientId) { await updateDoc(doc(db, CLIENTS_COLLECTION, currentEditingClientId), data); }
+            else { await addDoc(collection(db, CLIENTS_COLLECTION), data); }
+            document.getElementById("client-modal").classList.add("hidden");
+            if(!currentEditingClientId) { clientGradeFilter = null; renderClientsPage(); } else { renderClientsPage(); }
+        } catch(e) { console.error(e); alert("Error"); }
+    });
+
+    document.querySelectorAll("#modal-close, #modal-backdrop, #client-modal-close").forEach(el => el.addEventListener("click", () => { document.getElementById("entry-modal").classList.add("hidden"); document.getElementById("client-modal").classList.add("hidden"); }));
+
+    const searchInput = document.getElementById("client-search");
+    if(searchInput) {
+        searchInput.addEventListener("input", (e) => {
+            const kw = e.target.value.toLowerCase(); const sug = document.getElementById("client-suggestions");
+            if(!kw) { sug.classList.add("hidden"); return; }
+            const res = allClients.filter(c=>c.name.toLowerCase().includes(kw));
+            if(res.length===0) { sug.innerHTML = `<button id="smart-create" class="w-full text-left p-3 text-xs text-cyan-400">➕ 新增: <b>${e.target.value}</b></button>`; sug.classList.remove("hidden"); document.getElementById("smart-create").addEventListener("click", () => { sug.classList.add("hidden"); openClientModal(); document.getElementById("client-name").value=e.target.value; }); }
+            else { sug.innerHTML = res.map(c => `<button class="w-full text-left p-2 hover:bg-slate-800 text-[11px] flex gap-2" onclick="selectClient('${c.id}')"><span class="w-2 h-2 rounded-full ${CLIENT_GRADE_COLORS[c.grade].split(' ')[0]}"></span>${c.name}</button>`).join(''); sug.classList.remove("hidden"); }
+        });
+    }
+    window.selectClient = (id) => { selectedClientId=id; const c=allClients.find(x=>x.id===id); renderSelectedClient(c); document.getElementById("client-search").value=c.name; document.getElementById("client-suggestions").classList.add("hidden"); };
+    
+    // Init
+    async function init() {
+        onAuthStateChanged(auth, (user) => {
+            currentUser = user; isAdminUser = isAdmin(user);
+            document.getElementById("app-loading").classList.add("hidden");
+
+            document.getElementById("login-screen").classList.toggle("hidden", !!user);
+            document.getElementById("main-content").classList.toggle("hidden", !user);
+            document.getElementById("user-info").classList.toggle("hidden", !user);
+            
+            if(user) { 
+                document.getElementById("user-display-name").textContent = user.displayName || user.email.split('@')[0]; 
+                document.getElementById("admin-badge").classList.toggle("hidden", !isAdminUser); 
+                document.getElementById("admin-notice").classList.toggle("hidden", !isAdminUser); 
+                setupFirestoreListener(); 
+                switchTab("calendar"); 
+            }
+        });
+    }
+    
+    init();
+  </script>
+</body>
+</html>
